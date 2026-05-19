@@ -1,0 +1,20 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+
+# Local-only data: channels list, transcript cache, draft digests, approved
+# digest sources. Once a digest is approved we render it into public/ and
+# commit the HTML, so the operational data/ tree is treated as ephemeral.
+# (May commit data/channels.json + approved data/digests/*.md later — see
+# design/decisions/0001-mvp-scope.md "Consequences".)
+data/
+
+# Per-session scratch and design exports
+notes/
+*.local.md
+.DS_Store
+
+# Agent settings
+.claude/

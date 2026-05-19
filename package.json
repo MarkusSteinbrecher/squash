@@ -1,0 +1,21 @@
+{
+  "name": "squash",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Daily YouTube-news squasher — local admin server + GitHub Pages digest archive.",
+  "scripts": {
+    "channel:add": "node tools/youtube/add-channel.mjs",
+    "channel:list": "node tools/youtube/list-channels.mjs",
+    "recent": "node tools/youtube/list-recent.mjs",
+    "transcript": "node tools/youtube/fetch-transcript.mjs",
+    "summarize": "node tools/summarize-video.mjs",
+    "pipeline": "node tools/run-pipeline.mjs",
+    "digest": "node tools/squash-digest.mjs",
+    "dev": "node src/admin/server.mjs",
+    "export": "node tools/export-site.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

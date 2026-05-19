@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>squash · admin</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header>
+    <h1>squash</h1>
+    <p class="tagline">daily YouTube-news squasher — admin (local only)</p>
+  </header>
+
+  <section id="channels-section">
+    <h2>Channels</h2>
+    <form id="add-channel-form">
+      <input
+        type="text"
+        id="channel-input"
+        name="input"
+        placeholder="@handle, UCxxxxxxxxxxxx, or https://www.youtube.com/@handle"
+        autocomplete="off"
+        required
+      />
+      <button type="submit">Add</button>
+    </form>
+    <ul id="channel-list" class="list"></ul>
+  </section>
+
+  <section id="pipeline-section">
+    <h2>Pipeline</h2>
+    <form id="pipeline-form">
+      <label>
+        Window (hours):
+        <input type="number" id="pipeline-hours" name="hours" min="1" max="720" value="24" />
+      </label>
+      <button type="submit" id="pipeline-run">Run pipeline</button>
+      <button type="button" id="pipeline-recent">Show recent (no pull)</button>
+    </form>
+    <pre id="pipeline-output" class="log"></pre>
+  </section>
+
+  <section id="digests-section">
+    <h2>Digests</h2>
+    <div class="row">
+      <form id="assemble-form">
+        <label>
+          Date:
+          <input type="date" id="digest-date" name="date" />
+        </label>
+        <label>
+          Hours:
+          <input type="number" id="digest-hours" name="hours" min="1" max="720" value="24" />
+        </label>
+        <label class="checkbox">
+          <input type="checkbox" id="digest-force" name="force" />
+          force rebuild
+        </label>
+        <button type="submit">Assemble draft</button>
+      </form>
+    </div>
+    <ul id="digest-list" class="list"></ul>
+    <article id="digest-view" hidden>
+      <header class="digest-header">
+        <h3 id="digest-title"></h3>
+        <span id="digest-status" class="status"></span>
+      </header>
+      <textarea id="digest-content" rows="24" spellcheck="false"></textarea>
+      <div class="actions">
+        <button id="digest-save">Save draft</button>
+        <button id="digest-approve" class="primary">Approve</button>
+        <button id="digest-close" type="button">Close</button>
+      </div>
+    </article>
+  </section>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

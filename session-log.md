@@ -1,0 +1,76 @@
+# Session log
+
+Append-only; per the [session-log convention](https://github.com/MarkusSteinbrecher/HQ/blob/main/wiki/conventions/session-log.md). Single-file shape for now — switch to a `session-logs/` directory if concurrent PRs make this a hot conflict surface (as happened in rrrecipe).
+
+```sh
+grep '^## ' session-log.md | tail -10   # last 10 entries
+```
+
+---
+
+## 2026-05-19 — Project bootstrap
+
+What was done:
+- Created the squash project scaffold: `CLAUDE.md`, `README.md`, `.gitignore`, `package.json` stub, `design/architecture.md`, `design/decisions/0001-mvp-scope.md`, this log.
+- Linked `AGENTS.md` → `CLAUDE.md` (model-agnostic mirror).
+- Created the wiki project page at `~/Code/HQ/wiki/projects/squash/README.md` and added squash to `wiki/index.md` and `wiki/portfolio.md` (under *Next*).
+
+What changed in the world:
+- New repo home on disk at `~/Code/squash`. Git remote is `https://github.com/MarkusSteinbrecher/squash.git` (empty repo, no commits yet).
+- HQ wiki now knows about squash.
+
+Open / next:
+- Decide LLM provider — ADR 0002.
+- Vendor the YouTube transcript libs from rrrecipe (`tools/lib/youtube-transcript.mjs`, `tools/lib/transcripts.mjs`) and the channel-expansion script.
+- Stand up the minimal admin server: add/remove channel + list channels. JSON-on-disk only.
+- First end-to-end smoke: one channel → one transcript → one per-video summary printed to stdout. No digest yet.
+
+## 2026-05-19 — End-to-end terminal smoke
+
+What was done:
+- ADR 0002: use subscription LLMs via subprocess CLI (today: `claude -p`). No API keys in MVP.
+- Vendored `tools/lib/youtube-transcript.mjs` + `tools/lib/transcripts.mjs` from rrrecipe (lift-date header in each).
+- Wrote `tools/lib/youtube-channel.mjs` — channel-handle → UC… resolution + RSS-feed reader (no YouTube Data API key needed; uses the public feed at `feeds/videos.xml?channel_id=`).
+- Wrote `tools/lib/store.mjs` (JSON-on-disk for channels + processed-video index), `tools/lib/paths.mjs`, `tools/lib/cli.mjs`, `tools/lib/llm.mjs`.
+- CLIs: `add-channel.mjs`, `list-channels.mjs`, `list-recent.mjs`, `fetch-transcript.mjs`, `summarize-video.mjs`.
+- Wired `npm run channel:add | channel:list | recent | transcript | summarize`.
+
+Smoke run (full pipeline):
+1. `npm run channel:add -- --input "@aiexplained-official"` → resolved to `UCNJ1Ymd5yFuUPtn21xtRbbw`, "AI Explained".
+2. `npm run recent -- --hours 8760 --json` → 15 videos from the RSS feed.
+3. `npm run transcript -- --video jz0rNhfAKo8` → 97 blocks, auto-generated EN, cached to `data/transcripts/jz0rNhfAKo8.json`.
+4. `npm run summarize -- --video jz0rNhfAKo8 --title "GPT 5.5 Arrives…" --channel "AI Explained"` → 5-bullet news summary at `data/summaries/jz0rNhfAKo8.md`. Clean, on-topic, ~30s wall-clock via `claude -p --model sonnet`.
+
+Open / next:
+- Build the admin server: HTTP routes for channel CRUD + "run pipeline for last N hours" trigger, served alongside a tiny Vite SPA.
+- Define digest assembly: `tools/squash-digest.mjs` that gathers approved summaries from a day window and produces `data/digests/YYYY-MM-DD.draft.md`.
+- Approval flow: admin UI reviews/edits the draft, marks it approved → file moves to `YYYY-MM-DD.md` (immutable).
+- Export step: render approved digests to `public/digests/YYYY-MM-DD.html` + update `public/index.html`. Plain static, no JS.
+- GitHub Pages workflow at `.github/workflows/pages.yml`, serving `public/` from `main`.
+- Initial git commit. Repo currently has no commits.
+
+## 2026-05-19 — Pipeline + admin UI + static export end-to-end
+
+What was done:
+- Pipeline orchestrator: `tools/lib/pipeline.mjs` (library) + `tools/run-pipeline.mjs` (CLI). Same code path used by the admin server's `/api/pipeline` route.
+- Digest assembly + approval lifecycle: `tools/lib/digest.mjs` (assemble / approve / list / read / save-draft) + `tools/squash-digest.mjs` CLI.
+- Admin HTTP server at `src/admin/server.mjs` (plain `node:http`, ~150 LOC) serving:
+  - static `index.html`, `style.css`, `app.js` from `src/admin/`
+  - `/api/channels` (CRUD), `/api/recent`, `/api/pipeline`, `/api/digests` (list / read / assemble / save-draft / approve)
+- Admin UI at `src/admin/{index.html,style.css,app.js}` — dark, single-page, vanilla. Channel add/disable/remove, recent-feed peek, run-pipeline with live log, digest review + edit + approve.
+- Static exporter: `tools/lib/markdown.mjs` (tiny H1–H3 + p + ul + inline-link converter) + `tools/export-site.mjs` rendering approved digests into `public/` (index + per-day pages + stylesheet).
+- GitHub Pages workflow at `.github/workflows/pages.yml`: deploys `public/` on push to `main`. `public/` is committed (generated locally by `npm run export`).
+- Pivoted CLAUDE.md off "Vite + TypeScript" for the admin UI — plain HTML/CSS/JS is enough and runs without a build step. Revisit if the UI grows past ~300 LOC.
+- Updated `npm run` scripts: `dev` (admin server), `pipeline`, `digest`, `export`.
+
+What changed in the world:
+- Repo has a working two-surface architecture: admin (private, http://127.0.0.1:5757) and public (`public/` deployable to GH Pages).
+- First approved digest at `data/digests/2026-05-19.md`; first published page at `public/digests/2026-05-19.html`.
+- Smoke run via admin server confirmed: GET `/`, `/style.css`, `/app.js`, `/api/channels`, `/api/digests` all 200; channel list shows AI Explained; digest list shows draft (later approved).
+
+Open / next:
+- Initial git commit + push. Verify GH Pages enabled in repo settings (source = GitHub Actions).
+- Add more AI-news channels (Two Minute Papers, Yannic Kilcher, Matthew Berman, …) and run a fresh pipeline window to see how the digest scales.
+- Consider committing `data/channels.json` + approved `data/digests/*.md` for portability (currently both are gitignored).
+- Probably want a second pass on the summarization prompt once we have ~20 summaries to compare — too dry vs. too breathless will become obvious.
+- If we want unattended scheduled runs (cron / GH Actions), we'll need to file ADR 0003 for an API-key path; subscription auth doesn't work on a headless runner.

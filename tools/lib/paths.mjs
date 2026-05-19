@@ -1,0 +1,17 @@
+// Where squash keeps its on-disk state. Centralized so CLIs and the admin
+// server share one source of truth.
+
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+
+export const paths = {
+  data: resolve(repoRoot, "data"),
+  channels: resolve(repoRoot, "data/channels.json"),
+  processed: resolve(repoRoot, "data/processed.json"),
+  transcripts: resolve(repoRoot, "data/transcripts"),
+  summaries: resolve(repoRoot, "data/summaries"),
+  digests: resolve(repoRoot, "data/digests"),
+  publicSite: resolve(repoRoot, "public"),
+};
