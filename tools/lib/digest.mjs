@@ -6,9 +6,10 @@
 
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { editorialDigest } from "./editorial.mjs";
 import { paths } from "./paths.mjs";
 
-export async function assembleDigest({ date, hours = 24, force = false } = {}) {
+export async function assembleDigest({ date, hours = 24, force = false, mode = "by-channel", model = "sonnet" } = {}) {
   const day = date ?? today();
   const since = new Date(Date.now() - hours * 3600 * 1000);
   const approvedPath = resolve(paths.digests, `${day}.md`);
@@ -19,14 +20,29 @@ export async function assembleDigest({ date, hours = 24, force = false } = {}) {
   }
 
   const summaries = await loadRecentSummaries(since);
+  const generatedAt = new Date().toISOString();
   const grouped = groupByChannel(summaries);
 
-  const generatedAt = new Date().toISOString();
-  const body = renderDigestMarkdown({ day, hours, grouped, generatedAt });
+  let body;
+  let editorialMeta = null;
+  if (mode === "editorial") {
+    const result = await editorialDigest({ summaries, windowHours: hours, day, model });
+    body = renderEditorialDigest({ day, hours, generatedAt, mode, model, editorial: result, grouped });
+    editorialMeta = { used: result.used, dropped: result.dropped };
+  } else {
+    body = renderByChannelDigest({ day, hours, grouped, generatedAt, mode });
+  }
 
   await mkdir(paths.digests, { recursive: true });
   await writeFile(draftPath, body);
-  return { day, draftPath, videoCount: summaries.length, channelCount: Object.keys(grouped).length };
+  return {
+    day,
+    draftPath,
+    mode,
+    videoCount: summaries.length,
+    channelCount: Object.keys(grouped).length,
+    ...(editorialMeta ? { editorial: editorialMeta } : {}),
+  };
 }
 
 export async function approveDigest(date) {
@@ -134,21 +150,13 @@ function groupByChannel(summaries) {
   return grouped;
 }
 
-function renderDigestMarkdown({ day, hours, grouped, generatedAt }) {
+function renderByChannelDigest({ day, hours, grouped, generatedAt, mode }) {
   const channels = Object.keys(grouped).sort();
   const videoCount = channels.reduce((sum, key) => sum + grouped[key].length, 0);
   const channelCount = channels.length;
 
   const lines = [];
-  lines.push("---");
-  lines.push(`date: ${day}`);
-  lines.push(`status: draft`);
-  lines.push(`generatedAt: ${generatedAt}`);
-  lines.push(`windowHours: ${hours}`);
-  lines.push(`videoCount: ${videoCount}`);
-  lines.push(`channelCount: ${channelCount}`);
-  lines.push("---");
-  lines.push("");
+  pushFrontmatter(lines, { day, generatedAt, hours, videoCount, channelCount, mode });
   lines.push(`# Daily AI digest — ${day}`);
   lines.push("");
 
@@ -182,6 +190,62 @@ function renderDigestMarkdown({ day, hours, grouped, generatedAt }) {
   }
 
   return lines.join("\n");
+}
+
+function renderEditorialDigest({ day, hours, generatedAt, mode, model, editorial, grouped }) {
+  const channels = Object.keys(grouped).sort();
+  const videoCount = channels.reduce((sum, key) => sum + grouped[key].length, 0);
+  const channelCount = channels.length;
+
+  const lines = [];
+  pushFrontmatter(lines, {
+    day, generatedAt, hours, videoCount, channelCount, mode,
+    editorialModel: model,
+    editorialUsed: editorial.used,
+    editorialDropped: editorial.dropped,
+  });
+  lines.push(`# Daily AI digest — ${day}`);
+  lines.push("");
+  lines.push(`Edited from ${editorial.used} per-video ${editorial.used === 1 ? "summary" : "summaries"} across ${channelCount} channel${channelCount === 1 ? "" : "s"} (${editorial.dropped} dropped as not-news).`);
+  lines.push("");
+  lines.push(editorial.body.trim());
+  lines.push("");
+
+  if (videoCount) {
+    lines.push("---");
+    lines.push("");
+    lines.push("## Sources (full list)");
+    lines.push("");
+    for (const channelName of channels) {
+      for (const summary of grouped[channelName]) {
+        const title = summary.frontmatter.title ?? summary.frontmatter.videoId ?? "(untitled)";
+        const url = summary.frontmatter.url ?? `https://www.youtube.com/watch?v=${summary.frontmatter.videoId}`;
+        const publishedDate = summary.frontmatter.publishedAt
+          ? String(summary.frontmatter.publishedAt).slice(0, 10)
+          : null;
+        lines.push(`- ${channelName} — [${title}](${url})${publishedDate ? ` · ${publishedDate}` : ""}`);
+      }
+    }
+    lines.push("");
+  }
+
+  return lines.join("\n");
+}
+
+function pushFrontmatter(lines, fields) {
+  lines.push("---");
+  lines.push(`date: ${fields.day}`);
+  lines.push(`status: draft`);
+  lines.push(`generatedAt: ${fields.generatedAt}`);
+  lines.push(`windowHours: ${fields.hours}`);
+  lines.push(`mode: ${fields.mode}`);
+  if (fields.editorialModel) lines.push(`editorialModel: ${fields.editorialModel}`);
+  if (typeof fields.editorialUsed === "number") lines.push(`editorialUsed: ${fields.editorialUsed}`);
+  if (typeof fields.editorialDropped === "number") lines.push(`editorialDropped: ${fields.editorialDropped}`);
+  lines.push(`videoCount: ${fields.videoCount}`);
+  lines.push(`channelCount: ${fields.channelCount}`);
+  lines.push("---");
+  lines.push("");
 }
 
 export function parseSummaryFile(raw) {

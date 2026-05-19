@@ -30,7 +30,7 @@ section h2 { font-size: 1.05rem; text-transform: uppercase; letter-spacing: 0.08
 
 form { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
 form label { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.9rem; color: var(--muted); }
-input[type="text"], input[type="number"], input[type="date"] {
+input[type="text"], input[type="number"], input[type="date"], select {
   background: var(--bg-2);
   border: 1px solid var(--line);
   color: var(--fg);

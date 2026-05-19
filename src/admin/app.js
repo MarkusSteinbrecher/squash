@@ -175,13 +175,18 @@ async function assembleDigest(event) {
   event.preventDefault();
   const date = $("#digest-date").value || undefined;
   const hours = Number($("#digest-hours").value || 24);
+  const mode = $("#digest-mode").value || "by-channel";
   const force = $("#digest-force").checked;
+  const button = event.submitter ?? event.target.querySelector("button");
+  button.disabled = true;
   try {
-    const result = await api("/api/digests", { method: "POST", body: { date, hours, force } });
+    const result = await api("/api/digests", { method: "POST", body: { date, hours, force, mode } });
     await loadDigests();
     await openDigest(result.day, "draft");
   } catch (error) {
     alert(`assemble failed: ${error.message}`);
+  } finally {
+    button.disabled = false;
   }
 }
 

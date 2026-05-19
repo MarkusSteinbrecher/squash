@@ -51,7 +51,14 @@
         </label>
         <label>
           Hours:
-          <input type="number" id="digest-hours" name="hours" min="1" max="720" value="24" />
+          <input type="number" id="digest-hours" name="hours" min="1" max="8760" value="24" />
+        </label>
+        <label>
+          Mode:
+          <select id="digest-mode" name="mode">
+            <option value="by-channel">by channel</option>
+            <option value="editorial">editorial (1 LLM call)</option>
+          </select>
         </label>
         <label class="checkbox">
           <input type="checkbox" id="digest-force" name="force" />

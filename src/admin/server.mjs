@@ -166,6 +166,8 @@ async function handleApi(req, res, url) {
       date: body?.date,
       hours: Number(body?.hours ?? 24),
       force: Boolean(body?.force),
+      mode: body?.mode === "editorial" ? "editorial" : "by-channel",
+      model: body?.model ?? "sonnet",
     });
     return send(200, result);
   }
