@@ -32,7 +32,7 @@ Output rules:
 
 const args = parseArgs(process.argv.slice(2));
 if (args.help || !args.video) {
-  console.log("Usage: node tools/summarize-video.mjs --video <videoId> [--title T] [--channel C] [--model sonnet] [--force]");
+  console.log("Usage: node tools/summarize-video.mjs --video <videoId> [--title T] [--channel C] [--published-at ISO] [--model sonnet] [--force]");
   process.exit(args.help ? 0 : 2);
 }
 
@@ -58,12 +58,14 @@ try {
 
 const title = args.title ?? `Video ${videoId}`;
 const channel = args.channel ?? "(unknown channel)";
+const publishedAt = args.publishedAt ?? null;
 const model = args.model ?? "sonnet";
 
 const userPrompt = [
   `Channel: ${channel}`,
   `Title: ${title}`,
   `Video URL: https://www.youtube.com/watch?v=${videoId}`,
+  `Published: ${publishedAt ?? "unknown"}`,
   `Language: ${transcript.language ?? transcript.languageCode ?? "unknown"}`,
   ``,
   `Transcript:`,
@@ -81,6 +83,7 @@ try {
     `title: ${jsonEscape(title)}`,
     `channel: ${jsonEscape(channel)}`,
     `url: https://www.youtube.com/watch?v=${videoId}`,
+    ...(publishedAt ? [`publishedAt: ${publishedAt}`] : []),
     `summarizedAt: ${now}`,
     `model: ${model}`,
     `transcriptLanguage: ${transcript.language ?? transcript.languageCode ?? "unknown"}`,
@@ -92,7 +95,7 @@ try {
 
   await mkdir(paths.summaries, { recursive: true });
   await writeFile(outPath, markdown);
-  await markVideoProcessed(videoId, { summarizedAt: now, summaryOk: true });
+  await markVideoProcessed(videoId, { summarizedAt: now, publishedAt, summaryOk: true });
   console.log(outPath);
 } catch (error) {
   await markVideoProcessed(videoId, { summaryError: error.message, summaryOk: false });

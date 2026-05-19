@@ -106,13 +106,17 @@ async function loadRecentSummaries(since) {
       const raw = await readFile(path, "utf8");
       const parsed = parseSummaryFile(raw);
       if (!parsed) continue;
-      const summarizedAt = parsed.frontmatter.summarizedAt ? new Date(parsed.frontmatter.summarizedAt) : null;
-      if (summarizedAt && summarizedAt < since) continue;
+      // Filter on when the video was *published*, with summarizedAt as a
+      // fallback for legacy summaries (pre publishedAt-in-frontmatter).
+      const windowStamp = parsed.frontmatter.publishedAt ?? parsed.frontmatter.summarizedAt;
+      if (windowStamp && new Date(windowStamp) < since) continue;
       summaries.push({ path, ...parsed });
     }
-    summaries.sort((a, b) =>
-      (b.frontmatter.summarizedAt ?? "").localeCompare(a.frontmatter.summarizedAt ?? ""),
-    );
+    summaries.sort((a, b) => {
+      const left = a.frontmatter.publishedAt ?? a.frontmatter.summarizedAt ?? "";
+      const right = b.frontmatter.publishedAt ?? b.frontmatter.summarizedAt ?? "";
+      return right.localeCompare(left);
+    });
     return summaries;
   } catch (error) {
     if (error.code === "ENOENT") return [];
@@ -163,11 +167,16 @@ function renderDigestMarkdown({ day, hours, grouped, generatedAt }) {
     for (const summary of grouped[channelName]) {
       const title = summary.frontmatter.title ?? summary.frontmatter.videoId ?? "(untitled)";
       const url = summary.frontmatter.url ?? `https://www.youtube.com/watch?v=${summary.frontmatter.videoId}`;
+      const publishedDate = summary.frontmatter.publishedAt
+        ? String(summary.frontmatter.publishedAt).slice(0, 10)
+        : null;
       lines.push(`### ${title}`);
       lines.push("");
       lines.push(summary.body.trim());
       lines.push("");
-      lines.push(`[Watch on YouTube](${url})`);
+      lines.push(publishedDate
+        ? `Published ${publishedDate} · [Watch on YouTube](${url})`
+        : `[Watch on YouTube](${url})`);
       lines.push("");
     }
   }

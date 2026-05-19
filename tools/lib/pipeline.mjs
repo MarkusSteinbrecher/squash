@@ -75,6 +75,8 @@ export async function runPipeline({ hours = 24, channelId, languages = ["en"], m
             videoId: entry.videoId,
             title: entry.title,
             channel: channel.title ?? feed.channelTitle ?? channel.channelId,
+            channelId: channel.channelId,
+            publishedAt: entry.publishedAt,
             model,
           });
           emit({ kind: "video:summary", channel, video: entry, summary: videoStatus.summary });
@@ -128,7 +130,7 @@ async function ensureTranscript(videoId, languages) {
   return { videoId, path: outPath, cached: false, blocks: blocks.length, language: fetched.language };
 }
 
-async function ensureSummary({ videoId, title, channel, model }) {
+async function ensureSummary({ videoId, title, channel, channelId, publishedAt, model }) {
   const outPath = resolve(paths.summaries, `${videoId}.md`);
   if (await fileExists(outPath)) {
     return { videoId, path: outPath, cached: true };
@@ -140,6 +142,7 @@ async function ensureSummary({ videoId, title, channel, model }) {
     `Channel: ${channel}`,
     `Title: ${title}`,
     `Video URL: https://www.youtube.com/watch?v=${videoId}`,
+    `Published: ${publishedAt ?? "unknown"}`,
     `Language: ${transcript.language ?? transcript.languageCode ?? "unknown"}`,
     ``,
     `Transcript:`,
@@ -154,7 +157,9 @@ async function ensureSummary({ videoId, title, channel, model }) {
     `videoId: ${videoId}`,
     `title: ${JSON.stringify(String(title ?? ""))}`,
     `channel: ${JSON.stringify(String(channel ?? ""))}`,
+    ...(channelId ? [`channelId: ${channelId}`] : []),
     `url: https://www.youtube.com/watch?v=${videoId}`,
+    ...(publishedAt ? [`publishedAt: ${publishedAt}`] : []),
     `summarizedAt: ${now}`,
     `model: ${model}`,
     `transcriptLanguage: ${transcript.language ?? transcript.languageCode ?? "unknown"}`,
@@ -166,7 +171,7 @@ async function ensureSummary({ videoId, title, channel, model }) {
 
   await mkdir(paths.summaries, { recursive: true });
   await writeFile(outPath, markdown);
-  await markVideoProcessed(videoId, { summarizedAt: now, summaryOk: true });
+  await markVideoProcessed(videoId, { summarizedAt: now, publishedAt, summaryOk: true });
   return { videoId, path: outPath, cached: false, bodyLength: body.length };
 }
 
