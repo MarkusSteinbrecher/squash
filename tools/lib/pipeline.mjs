@@ -28,7 +28,7 @@ Output rules:
 - Use plain text. No emoji, no bold, no headings.
 `.trim();
 
-export async function runPipeline({ hours = 24, channelId, languages = ["en"], model = "sonnet", onEvent } = {}) {
+export async function runPipeline({ hours = 24, channelId, languages = ["en"], model = "sonnet", skipSummary = false, onEvent } = {}) {
   const emit = (event) => { try { onEvent?.(event); } catch { /* ignore */ } };
 
   const startedAt = new Date().toISOString();
@@ -70,20 +70,22 @@ export async function runPipeline({ hours = 24, channelId, languages = ["en"], m
           continue;
         }
 
-        try {
-          videoStatus.summary = await ensureSummary({
-            videoId: entry.videoId,
-            title: entry.title,
-            channel: channel.title ?? feed.channelTitle ?? channel.channelId,
-            channelId: channel.channelId,
-            publishedAt: entry.publishedAt,
-            model,
-          });
-          emit({ kind: "video:summary", channel, video: entry, summary: videoStatus.summary });
-        } catch (error) {
-          videoStatus.summaryError = error.message;
-          await markVideoProcessed(entry.videoId, { summaryError: error.message, summaryOk: false });
-          emit({ kind: "video:error", channel, video: entry, stage: "summary", message: error.message });
+        if (!skipSummary) {
+          try {
+            videoStatus.summary = await ensureSummary({
+              videoId: entry.videoId,
+              title: entry.title,
+              channel: channel.title ?? feed.channelTitle ?? channel.channelId,
+              channelId: channel.channelId,
+              publishedAt: entry.publishedAt,
+              model,
+            });
+            emit({ kind: "video:summary", channel, video: entry, summary: videoStatus.summary });
+          } catch (error) {
+            videoStatus.summaryError = error.message;
+            await markVideoProcessed(entry.videoId, { summaryError: error.message, summaryOk: false });
+            emit({ kind: "video:error", channel, video: entry, stage: "summary", message: error.message });
+          }
         }
 
         channelReport.videos.push(videoStatus);
