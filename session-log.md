@@ -74,3 +74,27 @@ Open / next:
 - Consider committing `data/channels.json` + approved `data/digests/*.md` for portability (currently both are gitignored).
 - Probably want a second pass on the summarization prompt once we have ~20 summaries to compare — too dry vs. too breathless will become obvious.
 - If we want unattended scheduled runs (cron / GH Actions), we'll need to file ADR 0003 for an API-key path; subscription auth doesn't work on a headless runner.
+
+## 2026-05-20 — Local validation + storage direction
+
+What was done:
+- Paused the GH Pages workflow's `push:` trigger so any future `git push` of `public/` won't auto-deploy (committed locally; not pushed). Project is in local-only validation mode.
+- Filed and accepted ADR 0003 (storage evolution): Stage 1 = swap JSON-on-disk for a local SQLite DB indexing the markdown sources; Stage 2 = at export time, ship a read-only `search.db` + `index.json` into `public/data/` for client-side FTS via `sql.js`. Graph DB deferred until SQL+FTS demonstrably fails on a real query.
+- Seeded 7 AI-news channels via the admin API (AI Daily Brief, AI Explained, Two Minute Papers, Yannic, Matthew Berman, Matt Wolfe, AI Search). Note: Yannic Kilcher's channel now resolves to "Yannic Out Of Distribution" (he rebranded — same UC ID continues).
+- First real digest of the new local flow: `data/digests/2026-05-20.md`, by-channel mode, 1 video (The AI Daily Brief — "9 Codex Tips from the Codex Team"). Exported to `public/digests/2026-05-20.html`.
+- Deleted the orphan `public/digests/2026-05-19.html` from the bootstrap session: its source markdown (`data/digests/2026-05-19.md`) was gitignored and is gone from this checkout, so the file was reachable by URL but unlinked from `public/index.html`. Cleaner to delete than to fake-restore.
+
+Observations from the run:
+- The per-video summarizer correctly prefixed Matt Wolfe's viral-post-reaction video with `Not news:`. `by-channel` mode does NOT filter on that tag (only `editorial` mode does) — but in this run the Matt Wolfe summary finished *after* the digest was assembled, so it didn't matter. Worth remembering: re-running the pipeline after assembly won't backfill the already-frozen digest (immutability rule, working as intended).
+- Only 2 of 7 channels produced summarized videos in the 24h window. The rest had no recent uploads in-window. Not a bug, just thin-day signal — confirms `editorial` mode will only earn its keep on multi-channel days.
+
+Open / next:
+- Start Stage 1 of ADR 0003. Shape:
+  1. Add `better-sqlite3` (first prod dependency in this repo).
+  2. Land migration runner at `tools/lib/db/migrate.mjs` + `schema_migrations` table.
+  3. Initial migration `0001-initial.sql` with the schema from ADR 0003 (channels, videos, summaries, digests, digest_videos, FTS5).
+  4. `tools/lib/db/rebuild.mjs` that reads `data/channels.json` + `data/processed.json` + `data/summaries/*.md` + `data/digests/*.md` and populates the DB. Idempotent. This is the contract: the DB is reconstructable from markdown.
+  5. Small CLI `tools/squash-db.mjs` with `migrate | rebuild | status` subcommands.
+  6. Smoke against current `data/`: rebuild should yield 7 channels, 2 videos, 2 summaries, 1 approved digest, 1 draft.
+- Defer to a later commit series: swapping `tools/lib/store.mjs` and `tools/lib/digest.mjs` to read from the DB instead of JSON/folder-scan. Until then the DB is additive and verifiable, not load-bearing.
+- Eventually file an ADR 0004 for the API-key path (cron / GH Actions runs) — placeholder mentioned in the previous entry; not urgent while we're local-only.
