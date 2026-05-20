@@ -1,11 +1,13 @@
 name: Deploy public/ to GitHub Pages
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "public/**"
-      - ".github/workflows/pages.yml"
+  # Auto-deploy on push is paused while we validate the pipeline locally.
+  # Re-enable by restoring the `push:` trigger below.
+  # push:
+  #   branches: [main]
+  #   paths:
+  #     - "public/**"
+  #     - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:
