@@ -12,6 +12,7 @@ import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { paths, repoRoot } from "./lib/paths.mjs";
 import { markdownToHtml, splitFrontmatter } from "./lib/markdown.mjs";
+import { buildSearchIndex } from "./build-search-index.mjs";
 
 const SITE_TITLE = "squash";
 const SITE_TAGLINE = "daily AI-news squashes from YouTube";
@@ -149,6 +150,16 @@ ${indexItems.map((item) => `
 
   await writeFile(resolve(paths.publicSite, "index.html"), page({ title: SITE_TITLE, body: indexBody }));
   console.log(`Wrote ${digests.length} digest page(s) + index to ${paths.publicSite}`);
+
+  // Regenerate the public-side search artifacts (ADR 0003 Stage 2) so they
+  // ship alongside the freshly-written HTML pages. Failures here don't fail
+  // the export — the static archive is still readable without search.
+  try {
+    const result = await buildSearchIndex({ verbose: true });
+    void result;
+  } catch (error) {
+    console.warn(`search-index build skipped: ${error.message}`);
+  }
 }
 
 main().catch((error) => {

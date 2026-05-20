@@ -16,4 +16,7 @@ export const paths = {
   db: resolve(repoRoot, "data/squash.db"),
   migrations: resolve(repoRoot, "tools/lib/db/migrations"),
   publicSite: resolve(repoRoot, "public"),
+  publicData: resolve(repoRoot, "public/data"),
+  publicSearchDb: resolve(repoRoot, "public/data/search.db"),
+  publicIndexJson: resolve(repoRoot, "public/data/index.json"),
 };

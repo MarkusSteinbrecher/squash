@@ -197,3 +197,28 @@ Net result: the engine's DB-backed state is **fully in sync** with the markdown 
 Open / next:
 - Delete the archived `data/channels.json.imported.*` and `data/processed.json.imported.*` files once we're comfortable — the JSON read paths are now fully dead code. (No rush; they live inside `data/` which is gitignored.)
 - Stage 2: `tools/build-search-index.mjs` → write `public/data/search.db` (read-only FTS over approved digests) + `public/data/index.json` (flat metadata for browsing UIs) during `npm run export`. Then `public/js/search.js` to read it client-side via `sql.js` or `wa-sqlite`. Cap on `public/data/search.db` size in the export step so we notice if we overshoot the bundle budget.
+
+## 2026-05-20 — Stage 2 part 1: search.db + index.json shipped to public/data/
+
+What was done:
+- New `tools/build-search-index.mjs`:
+  - Opens `data/squash.db` read-only.
+  - For every approved digest: reads the markdown body, joins through `digest_videos` → `videos` → `channels` to derive per-digest channel list + video count.
+  - Writes `public/data/search.db` — a single FTS5 virtual table `digests_fts(date UNINDEXED, body)` with `tokenize='unicode61 remove_diacritics 2'`. `VACUUM`s the file to keep the shipped artifact compact.
+  - Writes `public/data/index.json` — flat array `{ date, mode, approvedAt, videoCount, channelCount, channels[], snippet, url }` per approved digest. No `generatedAt` field — kept byte-stable so git diffs only reflect real content changes.
+- Wired into `npm run export` (so `npm run export` now produces HTML + search artifacts in one shot). Failure in the search-index build doesn't fail the overall export — the archive is still readable without search.
+- New paths in `tools/lib/paths.mjs`: `publicData`, `publicSearchDb`, `publicIndexJson`.
+- New `npm run build-search` for running the build standalone.
+
+Smoke:
+- `npm run export` → wrote 1 digest page, 1 FTS row, 1 index entry. `search.db` is 24 KB (FTS5 overhead is most of the file at this scale — will dilute as we add digests); `index.json` is 569 B.
+- Opened `search.db` read-only from a separate Node process and ran:
+  - `MATCH 'Codex'` → 1 hit with `<b>Codex</b>` highlighting.
+  - `MATCH 'Anthropic OR Cloudflare'` → 1 hit with multi-term snippet.
+  - `bm25(digests_fts) AS rank` → returns a numeric ranking.
+- Byte-stability: ran `npm run export` twice; both `search.db` and `index.json` produced identical MD5 hashes the second time. No phantom git diffs from rebuilds.
+
+Open / next:
+- Stage 2 part 2 — the browser side. `public/js/search.js` that lazy-loads `sql.js` and queries `search.db` for FTS + bm25 ranking. Wire a search input into `public/index.html` + a result list. Decide: bundle `sql.js` (commits ~700 KB wasm) or fetch from a CDN. Bundling matches the "no external runtime fetches" stance; the cost is one-time on first search.
+- Decide whether the per-digest snippet in `index.json` is sufficient as a "no-JS fallback" or whether we need a server-rendered archive page that's already filterable by channel.
+- Future enhancement: also index per-video summaries (currently only digest bodies). Would 5x-10x the search.db size but gives much more granular results.

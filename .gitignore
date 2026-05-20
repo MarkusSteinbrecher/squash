@@ -4,12 +4,13 @@ dist/
 .env.*
 !.env.example
 
-# Local-only data: channels list, transcript cache, draft digests, approved
-# digest sources. Once a digest is approved we render it into public/ and
-# commit the HTML, so the operational data/ tree is treated as ephemeral.
-# (May commit data/channels.json + approved data/digests/*.md later — see
-# design/decisions/0001-mvp-scope.md "Consequences".)
-data/
+# Local-only engine state: SQLite DB, channel/processed JSON archives,
+# transcript cache, summaries, draft digests, approved digest sources.
+# Once a digest is approved we render it into public/ and commit the HTML,
+# so the operational data/ tree is treated as ephemeral.
+# Anchored with a leading slash so this does NOT match public/data/ (which
+# holds shipped search artifacts that DO get committed per ADR 0003).
+/data/
 
 # Per-session scratch and design exports
 notes/

@@ -1,0 +1,17 @@
+{
+  "count": 1,
+  "digests": [
+    {
+      "date": "2026-05-20",
+      "mode": "by-channel",
+      "approvedAt": "2026-05-20T07:56:21.648Z",
+      "videoCount": 1,
+      "channelCount": 1,
+      "channels": [
+        "The AI Daily Brief: Artificial Intelligence News"
+      ],
+      "snippet": "1 video across 1 channel. ## The AI Daily Brief: Artificial Intelligence News ### 9 Codex Tips from the Codex Team - Cursor's Composer 2.5 scored 79.8% on SweBench multilingual, roughly matching Opus 4.7 at 80.5% and…",
+      "url": "/digests/2026-05-20.html"
+    }
+  ]
+}

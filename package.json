@@ -15,7 +15,8 @@
     "digest": "node tools/squash-digest.mjs",
     "db": "node tools/squash-db.mjs",
     "dev": "node src/admin/server.mjs",
-    "export": "node tools/export-site.mjs"
+    "export": "node tools/export-site.mjs",
+    "build-search": "node tools/build-search-index.mjs"
   },
   "engines": {
     "node": ">=20"
