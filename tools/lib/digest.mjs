@@ -8,7 +8,7 @@ import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { editorialDigest } from "./editorial.mjs";
 import { paths } from "./paths.mjs";
-import { listRecentSummaries } from "./store.mjs";
+import { listRecentSummaries, refreshDigestVideos, upsertDigestRow } from "./store.mjs";
 
 export async function assembleDigest({ date, hours = 24, force = false, mode = "by-channel", model = "sonnet" } = {}) {
   const day = date ?? today();
@@ -16,7 +16,8 @@ export async function assembleDigest({ date, hours = 24, force = false, mode = "
   const approvedPath = resolve(paths.digests, `${day}.md`);
   const draftPath = resolve(paths.digests, `${day}.draft.md`);
 
-  if (!force && (await fileExists(approvedPath))) {
+  const approvedExists = await fileExists(approvedPath);
+  if (!force && approvedExists) {
     throw new Error(`Digest for ${day} is already approved at ${approvedPath}. Use --force to rebuild as a new draft (won't overwrite the approved file).`);
   }
 
@@ -36,6 +37,14 @@ export async function assembleDigest({ date, hours = 24, force = false, mode = "
 
   await mkdir(paths.digests, { recursive: true });
   await writeFile(draftPath, body);
+  // Only mirror the draft into the DB if no approved version exists for this
+  // date — the approved row is the canonical current state of the digest
+  // (per ADR 0001 immutability rule), and re-rendering a draft alongside an
+  // approved digest should not flip the DB row back to draft.
+  if (!approvedExists) {
+    await upsertDigestRow({ date: day, status: "draft", mode, digestPath: draftPath });
+    await refreshDigestVideos(day, body);
+  }
   return {
     day,
     draftPath,
@@ -62,6 +71,16 @@ export async function approveDigest(date) {
   const approved = raw.replace(/^status: draft\b/m, "status: approved");
   await writeFile(approvedPath, approved);
   // Leave the draft on disk: it's a useful diff against approved content.
+
+  const parsed = parseSummaryFile(approved);
+  await upsertDigestRow({
+    date: day,
+    status: "approved",
+    mode: parsed?.frontmatter?.mode ?? null,
+    digestPath: approvedPath,
+    approvedAt: new Date().toISOString(),
+  });
+  await refreshDigestVideos(day, parsed?.body ?? approved);
   return { day, approvedPath };
 }
 
@@ -110,6 +129,18 @@ export async function saveDraft(date, content) {
   const draftPath = resolve(paths.digests, `${day}.draft.md`);
   await mkdir(paths.digests, { recursive: true });
   await writeFile(draftPath, content);
+
+  // Sync the digest_videos table to whatever the user just saved — they may
+  // have added or removed video references during the edit. The digests row
+  // gets a touch-up too in case mode changed.
+  const parsed = parseSummaryFile(content);
+  await upsertDigestRow({
+    date: day,
+    status: "draft",
+    mode: parsed?.frontmatter?.mode ?? null,
+    digestPath: draftPath,
+  });
+  await refreshDigestVideos(day, parsed?.body ?? content);
   return { day, draftPath };
 }
 

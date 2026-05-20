@@ -293,6 +293,49 @@ function detectIsNews(body) {
   return /^\s*[-*]?\s*Not news\b/i.test(firstLine) ? 0 : 1;
 }
 
+// ─── Digest writes ────────────────────────────────────────────────────────
+
+const YOUTUBE_ID_RE = /youtube\.com\/watch\?v=([A-Za-z0-9_-]{6,})/g;
+
+export async function upsertDigestRow({ date, status, mode, digestPath, approvedAt }) {
+  if (!date || !status || !digestPath) {
+    throw new Error("upsertDigestRow: date, status, and digestPath are required");
+  }
+  const db = await getDb();
+  db.prepare(`
+    INSERT INTO digests (date, status, mode, approved_at, digest_path)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(date) DO UPDATE SET
+      status      = excluded.status,
+      mode        = COALESCE(excluded.mode, digests.mode),
+      approved_at = COALESCE(excluded.approved_at, digests.approved_at),
+      digest_path = excluded.digest_path
+  `).run(date, status, mode ?? null, approvedAt ?? null, digestPath);
+}
+
+export async function refreshDigestVideos(date, body) {
+  if (!date) throw new Error("refreshDigestVideos: date required");
+  const db = await getDb();
+
+  const ids = new Set();
+  for (const m of String(body ?? "").matchAll(YOUTUBE_ID_RE)) ids.add(m[1]);
+
+  const known = new Set(
+    db.prepare(`SELECT video_id FROM videos`).all().map((r) => r.video_id),
+  );
+
+  const insert = db.prepare(`INSERT OR IGNORE INTO digest_videos (date, video_id) VALUES (?, ?)`);
+  const tx = db.transaction(() => {
+    db.prepare(`DELETE FROM digest_videos WHERE date = ?`).run(date);
+    for (const id of ids) {
+      if (known.has(id)) insert.run(date, id);
+    }
+  });
+  tx();
+
+  return { date, video_ids: [...ids].filter((id) => known.has(id)) };
+}
+
 // ─── One-time import from legacy JSON ─────────────────────────────────────
 
 async function ensureChannelsImported(db) {

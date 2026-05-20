@@ -172,3 +172,28 @@ Open / next (still Stage 1):
 - `listDigests` decision: keep as filesystem walk (drafts coexisting with approved is a filesystem-only concept the DB's `date PK` can't represent), or add a `draft_path` column to `digests` rows. Lean: leave filesystem walk for the UI list; the DB tracks the canonical/current state.
 - Then we can finally delete the archived `*.imported.*` files and the JSON-read code paths that already turned dead.
 - Stage 2: ship the search.db + index.json artifacts to `public/data/` during `npm run export`.
+
+## 2026-05-20 — Runtime swap part 3: digests on DB + live pipeline smoke
+
+What was done:
+- Drove a real pipeline run through the admin server against a 24h window. Two new videos summarized: AI Explained "Two Rival Bets on AGI: Google I/O Highlights" (`o_av1b9rs2g`) and Matthew Berman "Google CEO interview" (`IB7IW6zX-H0`). The two previously-summarized videos correctly reported as cached. DB row counts grew from 2 → 4 (videos, summaries, summaries_fts) *without a rebuild* — confirming the inline `recordSummary` path in `pipeline.mjs` works on real data. FTS searches for "Google" return both new summaries with proper snippets.
+- Added two DB helpers in `tools/lib/store.mjs`:
+  - `upsertDigestRow({ date, status, mode, digestPath, approvedAt })` — INSERT … ON CONFLICT(date) DO UPDATE. Approved_at and mode use COALESCE so partial updates don't wipe previously-set fields.
+  - `refreshDigestVideos(date, body)` — scrapes `youtube.com/watch?v=<id>` URLs from the digest body, joins against the known `videos` table, and replaces the `digest_videos` rows for that date inside a transaction. The same regex the rebuild uses, so behavior matches.
+- `tools/lib/digest.mjs` now writes the DB inline at three points:
+  - `assembleDigest` — writes the draft markdown, then upserts the digests row + refreshes digest_videos. *Skips the DB write if approved already exists on disk* — re-rendering a draft alongside an approved digest must not flip the canonical state back to draft. The approved row stays approved; the new draft is purely informational.
+  - `saveDraft` — after writing the markdown edits, re-parses frontmatter (for mode) and refreshes digest_videos based on whatever URLs the user kept/changed.
+  - `approveDigest` — flips the digests row to `status='approved'`, sets `approved_at`, updates `digest_path` to point at the immutable approved file, and re-derives `digest_videos` from the approved body (in case `saveDraft` had introduced changes).
+- `listDigests` deliberately stays as a filesystem walk. The DB's PK on `date` can't represent draft + approved coexisting (which the UI list wants to surface); the filesystem can. This is the one "filesystem leads" exception, documented inline.
+
+Smoke (script run end-to-end):
+- `assembleDigest({ date: '2026-05-19', hours: 48, mode: 'by-channel' })` → 4 summaries grouped into 4 channels; DB row inserted as `status='draft'`; `digest_videos` has 4 rows linking the digest to the 4 videoIds.
+- `approveDigest('2026-05-19')` → DB row flipped to `status='approved'` with `approved_at` and `digest_path` pointing at the immutable file. `digest_videos` re-derived from approved body, same 4 IDs.
+- `assembleDigest({ ..., force: true })` on the now-approved date → draft markdown re-rendered but DB row *stays* `status='approved'`. The "approved is the canonical state" invariant holds.
+- Test artifacts cleaned up; admin server restarted to pick up the new digest.mjs; `npm run export` regenerated `public/index.html` + the one approved digest page.
+
+Net result: the engine's DB-backed state is **fully in sync** with the markdown filesystem after every pipeline run, digest assembly, draft edit, and approve. Rebuild is now only needed for recovery / corruption / one-off integrity checks, not as part of any normal flow.
+
+Open / next:
+- Delete the archived `data/channels.json.imported.*` and `data/processed.json.imported.*` files once we're comfortable — the JSON read paths are now fully dead code. (No rush; they live inside `data/` which is gitignored.)
+- Stage 2: `tools/build-search-index.mjs` → write `public/data/search.db` (read-only FTS over approved digests) + `public/data/index.json` (flat metadata for browsing UIs) during `npm run export`. Then `public/js/search.js` to read it client-side via `sql.js` or `wa-sqlite`. Cap on `public/data/search.db` size in the export step so we notice if we overshoot the bundle budget.
