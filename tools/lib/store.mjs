@@ -198,6 +198,101 @@ export async function markVideoProcessed(videoId, patch) {
   return { videoId, ...patch };
 }
 
+// ─── Summary writes ───────────────────────────────────────────────────────
+
+export async function recordSummary({
+  videoId,
+  channelId,
+  channelTitle,
+  title,
+  url,
+  publishedAt,
+  body,
+  model,
+  summarizedAt,
+  summaryPath,
+}) {
+  if (!videoId || !channelId || !summaryPath) {
+    throw new Error("recordSummary: videoId, channelId, and summaryPath are required");
+  }
+  const db = await getDb();
+  await ensureChannelsImported(db);
+
+  const channelKnown = db.prepare(`SELECT 1 AS hit FROM channels WHERE channel_id = ?`).get(channelId);
+  if (!channelKnown) {
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT OR IGNORE INTO channels (channel_id, handle, title, url, active, added_at, updated_at)
+      VALUES (?, NULL, ?, NULL, 0, ?, ?)
+    `).run(channelId, channelTitle ?? null, now, now);
+  }
+
+  const trimmedBody = String(body ?? "").trim();
+  const isNews = detectIsNews(trimmedBody);
+
+  const tx = db.transaction(() => {
+    db.prepare(`
+      INSERT INTO videos (video_id, channel_id, title, url, published_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(video_id) DO UPDATE SET
+        title = COALESCE(excluded.title, videos.title),
+        url = COALESCE(excluded.url, videos.url),
+        published_at = COALESCE(excluded.published_at, videos.published_at)
+    `).run(videoId, channelId, title ?? null, url ?? null, publishedAt ?? null);
+
+    db.prepare(`
+      INSERT INTO summaries (video_id, summary_path, body, model, is_news, summarized_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(video_id) DO UPDATE SET
+        summary_path = excluded.summary_path,
+        body = excluded.body,
+        model = excluded.model,
+        is_news = excluded.is_news,
+        summarized_at = excluded.summarized_at
+    `).run(videoId, summaryPath, trimmedBody, model ?? null, isNews, summarizedAt ?? new Date().toISOString());
+
+    // FTS: drop any prior row for this video, then insert the fresh one.
+    db.prepare(`DELETE FROM summaries_fts WHERE video_id = ?`).run(videoId);
+    db.prepare(`
+      INSERT INTO summaries_fts (body, title, channel_title, video_id)
+      VALUES (?, ?, ?, ?)
+    `).run(trimmedBody, title ?? "", channelTitle ?? "", videoId);
+  });
+  tx();
+}
+
+// ─── Summary reads ────────────────────────────────────────────────────────
+
+export async function listRecentSummaries(since) {
+  const db = await getDb();
+  const sinceIso = since instanceof Date ? since.toISOString() : String(since);
+  const rows = db.prepare(`
+    SELECT
+      s.video_id        AS videoId,
+      s.summary_path    AS summaryPath,
+      s.body            AS body,
+      s.model           AS model,
+      s.summarized_at   AS summarizedAt,
+      s.is_news         AS isNews,
+      v.title           AS title,
+      v.url             AS url,
+      v.published_at    AS publishedAt,
+      v.channel_id      AS channelId,
+      c.title           AS channelTitle
+    FROM summaries s
+    JOIN videos v ON v.video_id = s.video_id
+    LEFT JOIN channels c ON c.channel_id = v.channel_id
+    WHERE COALESCE(v.published_at, s.summarized_at) >= ?
+    ORDER BY COALESCE(v.published_at, s.summarized_at) DESC
+  `).all(sinceIso);
+  return rows;
+}
+
+function detectIsNews(body) {
+  const firstLine = body.split("\n").find((l) => l.trim().length > 0) ?? "";
+  return /^\s*[-*]?\s*Not news\b/i.test(firstLine) ? 0 : 1;
+}
+
 // ─── One-time import from legacy JSON ─────────────────────────────────────
 
 async function ensureChannelsImported(db) {

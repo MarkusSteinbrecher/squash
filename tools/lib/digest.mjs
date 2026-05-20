@@ -8,6 +8,7 @@ import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { editorialDigest } from "./editorial.mjs";
 import { paths } from "./paths.mjs";
+import { listRecentSummaries } from "./store.mjs";
 
 export async function assembleDigest({ date, hours = 24, force = false, mode = "by-channel", model = "sonnet" } = {}) {
   const day = date ?? today();
@@ -113,31 +114,25 @@ export async function saveDraft(date, content) {
 }
 
 async function loadRecentSummaries(since) {
-  try {
-    const entries = await readdir(paths.summaries);
-    const summaries = [];
-    for (const name of entries) {
-      if (!name.endsWith(".md")) continue;
-      const path = resolve(paths.summaries, name);
-      const raw = await readFile(path, "utf8");
-      const parsed = parseSummaryFile(raw);
-      if (!parsed) continue;
-      // Filter on when the video was *published*, with summarizedAt as a
-      // fallback for legacy summaries (pre publishedAt-in-frontmatter).
-      const windowStamp = parsed.frontmatter.publishedAt ?? parsed.frontmatter.summarizedAt;
-      if (windowStamp && new Date(windowStamp) < since) continue;
-      summaries.push({ path, ...parsed });
-    }
-    summaries.sort((a, b) => {
-      const left = a.frontmatter.publishedAt ?? a.frontmatter.summarizedAt ?? "";
-      const right = b.frontmatter.publishedAt ?? b.frontmatter.summarizedAt ?? "";
-      return right.localeCompare(left);
-    });
-    return summaries;
-  } catch (error) {
-    if (error.code === "ENOENT") return [];
-    throw error;
-  }
+  // DB-backed since ADR 0003 Stage 1. The shape returned matches what the
+  // renderers and editorial.mjs expect: { path, frontmatter, body } where
+  // frontmatter has videoId, title, channel, channelId, url, publishedAt,
+  // summarizedAt, model.
+  const rows = await listRecentSummaries(since);
+  return rows.map((r) => ({
+    path: r.summaryPath,
+    frontmatter: {
+      videoId: r.videoId,
+      title: r.title ?? null,
+      channel: r.channelTitle ?? null,
+      channelId: r.channelId,
+      url: r.url ?? `https://www.youtube.com/watch?v=${r.videoId}`,
+      publishedAt: r.publishedAt ?? null,
+      summarizedAt: r.summarizedAt,
+      model: r.model ?? null,
+    },
+    body: r.body,
+  }));
 }
 
 function groupByChannel(summaries) {

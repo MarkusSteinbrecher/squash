@@ -150,3 +150,25 @@ Open / next (Stage 1 runtime swap, continued):
 - `listDigests` is the one place where filesystem listing remains the source of truth (because the DB's `digests` table is keyed by date and can't represent draft + approved coexisting). Leave it alone or add a `draft_path` column to the digests row — TBD.
 - After the digest swap, the JSON callsites are gone and the legacy `.imported.*` files can be deleted.
 - Then Stage 2: `tools/build-search-index.mjs` + `public/data/search.db` + `public/js/search.js`.
+
+## 2026-05-20 — Runtime swap part 2: summaries on DB
+
+What was done:
+- `tools/lib/store.mjs` gains two functions:
+  - `recordSummary({ videoId, channelId, channelTitle, title, url, publishedAt, body, model, summarizedAt, summaryPath })` — upserts the video row, upserts the summary, replaces the FTS row for that videoId. All inside one transaction. Idempotent: re-recording the same video updates instead of duplicating.
+  - `listRecentSummaries(since)` — `SELECT … FROM summaries JOIN videos LEFT JOIN channels WHERE COALESCE(published_at, summarized_at) >= ? ORDER BY … DESC`. Returns a flat row shape with `summaryPath`, `body`, `videoId`, `title`, `channelTitle`, `publishedAt`, `summarizedAt`, etc.
+- `tools/lib/digest.mjs` `loadRecentSummaries` rewritten to call `listRecentSummaries` and adapt the rows back into the legacy `{ path, frontmatter, body }` shape so `renderByChannelDigest`, `renderEditorialDigest`, `groupByChannel`, and `editorial.mjs` keep working unchanged.
+- `tools/lib/pipeline.mjs` `ensureSummary`: after writing the markdown file, also calls `recordSummary` so new summaries land in the DB inline — no rebuild needed between a pipeline run and a digest assemble.
+- Standalone CLI `tools/summarize-video.mjs` deliberately left alone — it doesn't know `channelId` from its CLI args, so the DB write would be incomplete. The summary markdown still lands on disk; `npm run db -- rebuild` recovers the row from the frontmatter.
+
+Smoke:
+- `listRecentSummaries(48h window)` returns both existing summaries (Matt Wolfe + AI Daily Brief) in expected order.
+- `assembleDigest({ date: '2026-05-19', hours: 48, mode: 'by-channel' })` produces a valid draft from DB rows; markdown matches what the old folder-scan would have produced. Test artifact removed.
+- `recordSummary` round-trip: insert a synthetic row, FTS finds it; re-insert with new body, FTS drops the old row and finds new only (no duplicate). Cleanup verified.
+- `npm run db -- rebuild` still yields the same counts (7/2/2/(1/0)/1/2) — the swap didn't disturb the rebuild path.
+
+Open / next (still Stage 1):
+- `assembleDigest` and `approveDigest` need to write the `digests` table inline (today they only touch markdown). For now the table stays current via rebuild; that's enough for the engine to function but means the DB shows stale state for unrebuilt digests.
+- `listDigests` decision: keep as filesystem walk (drafts coexisting with approved is a filesystem-only concept the DB's `date PK` can't represent), or add a `draft_path` column to `digests` rows. Lean: leave filesystem walk for the UI list; the DB tracks the canonical/current state.
+- Then we can finally delete the archived `*.imported.*` files and the JSON-read code paths that already turned dead.
+- Stage 2: ship the search.db + index.json artifacts to `public/data/` during `npm run export`.

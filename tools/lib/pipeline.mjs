@@ -10,7 +10,7 @@ import { mkdir, stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { summarize } from "./llm.mjs";
 import { paths } from "./paths.mjs";
-import { loadChannels, loadProcessed, markVideoProcessed } from "./store.mjs";
+import { loadChannels, loadProcessed, markVideoProcessed, recordSummary } from "./store.mjs";
 import { normalizeTranscriptSegments, transcriptBlocksToText } from "./transcripts.mjs";
 import { fetchChannelFeed } from "./youtube-channel.mjs";
 import { fetchYouTubeTranscript } from "./youtube-transcript.mjs";
@@ -196,9 +196,17 @@ async function ensureSummary({ videoId, title, channel, channelId, publishedAt, 
 
   await mkdir(paths.summaries, { recursive: true });
   await writeFile(outPath, markdown);
-  await markVideoProcessed(videoId, {
-    channelId, title, url: `https://www.youtube.com/watch?v=${videoId}`,
-    summarizedAt: now, publishedAt, summaryOk: true,
+  await recordSummary({
+    videoId,
+    channelId,
+    channelTitle: channel,
+    title,
+    url: `https://www.youtube.com/watch?v=${videoId}`,
+    publishedAt,
+    body,
+    model,
+    summarizedAt: now,
+    summaryPath: outPath,
   });
   return { videoId, path: outPath, cached: false, bodyLength: body.length };
 }
