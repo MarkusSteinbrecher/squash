@@ -98,3 +98,25 @@ Open / next:
   6. Smoke against current `data/`: rebuild should yield 7 channels, 2 videos, 2 summaries, 1 approved digest, 1 draft.
 - Defer to a later commit series: swapping `tools/lib/store.mjs` and `tools/lib/digest.mjs` to read from the DB instead of JSON/folder-scan. Until then the DB is additive and verifiable, not load-bearing.
 - Eventually file an ADR 0004 for the API-key path (cron / GH Actions runs) — placeholder mentioned in the previous entry; not urgent while we're local-only.
+
+## 2026-05-20 — Stage 1 of ADR 0003 landed (engine DB, additive)
+
+What was done:
+- Added `better-sqlite3 ^12.10.0` as the project's first prod dependency. SQLite 3.53.1 with FTS5; prebuilt binary, no native compile needed on this Mac.
+- New `tools/lib/db/` module:
+  - `connection.mjs` — `openDb()` with the pragmas we always want (WAL, foreign_keys ON, NORMAL sync, temp_store MEMORY).
+  - `migrate.mjs` — forward-only numbered migrations, applied versions tracked in `schema_migrations`. Idempotent re-run; no rollback by design.
+  - `migrations/0001-initial.sql` — channels, videos, summaries, digests, digest_videos, and an `summaries_fts` virtual table. (Initially drafted as contentless FTS5 per ADR 0003; revised to self-contained during smoke when contentless mode returned NULL columns on SELECT — Stage 2 needs snippets back, so we pay ~2x storage on the FTS columns. Acceptable at our scale. ADR text unchanged; the migration carries an inline note explaining the choice.)
+  - `rebuild.mjs` — reads `channels.json` + `processed.json` + `summaries/*.md` + `digests/*.md`, drops all rows, and re-inserts. Async file I/O happens up front; the writes run in one synchronous transaction (better-sqlite3 rule). Recovers digest→video edges by scraping `youtube.com/watch?v=<id>` URLs from the rendered markdown. Warnings (not errors) for orphan channels / missing videos.
+- New CLI `tools/squash-db.mjs` with `migrate | rebuild | status` subcommands, wired to `npm run db -- <sub>`.
+- Smoke against current `data/`: rebuild yields the expected counts (7 channels, 2 videos, 2 summaries, 1 approved digest, 1 digest_video edge, 2 FTS rows). FTS searches for "Codex", "monet", and "Anthropic OR XAI" return the right rows with `snippet()` highlighting.
+
+Design choices worth remembering:
+- `digests` table has PK on `date`; when approved + draft markdown both exist for the same date, only the approved row lives in the DB (the engine's "current state"). The draft markdown file is preserved on disk for diff purposes. This differs from `digest.mjs.listDigests()` which returns both as separate items by walking the filesystem. We'll reconcile when (and only when) we swap the store to read from the DB.
+- DB and WAL files (`data/squash.db*`) are covered by the existing `data/` gitignore — no commit risk.
+- The DB is **additive**, not load-bearing. `store.mjs` and `digest.mjs` still drive on JSON-on-disk and the markdown folder-scan. Nothing in the runtime path depends on the DB yet. Swapping call sites is a separate, larger commit series.
+
+Open / next:
+- Plan the store/digest swap. Probably staged: (a) channels CRUD in `store.mjs` → DB, (b) processed-video index → DB, (c) `assembleDigest`'s folder-scan → DB query. Each step has a unit-of-failure boundary so we can revert independently.
+- Stage 2 (still ADR 0003): `tools/build-search-index.mjs` to produce `public/data/search.db` + `public/data/index.json` during `npm run export`. Plus `public/js/search.js` for browser-side FTS via `sql.js` or `wa-sqlite`.
+- The previously-noted ADR 0004 (API-key path for unattended runs) — still on the back burner; we're local-only.

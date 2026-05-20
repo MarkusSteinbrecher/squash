@@ -13,10 +13,14 @@
     "pipeline": "node tools/run-pipeline.mjs",
     "pull": "node tools/run-pipeline.mjs --no-summary",
     "digest": "node tools/squash-digest.mjs",
+    "db": "node tools/squash-db.mjs",
     "dev": "node src/admin/server.mjs",
     "export": "node tools/export-site.mjs"
   },
   "engines": {
     "node": ">=20"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.10.0"
   }
 }

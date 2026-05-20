@@ -13,5 +13,7 @@ export const paths = {
   transcripts: resolve(repoRoot, "data/transcripts"),
   summaries: resolve(repoRoot, "data/summaries"),
   digests: resolve(repoRoot, "data/digests"),
+  db: resolve(repoRoot, "data/squash.db"),
+  migrations: resolve(repoRoot, "tools/lib/db/migrations"),
   publicSite: resolve(repoRoot, "public"),
 };
