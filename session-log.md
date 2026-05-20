@@ -120,3 +120,33 @@ Open / next:
 - Plan the store/digest swap. Probably staged: (a) channels CRUD in `store.mjs` → DB, (b) processed-video index → DB, (c) `assembleDigest`'s folder-scan → DB query. Each step has a unit-of-failure boundary so we can revert independently.
 - Stage 2 (still ADR 0003): `tools/build-search-index.mjs` to produce `public/data/search.db` + `public/data/index.json` during `npm run export`. Plus `public/js/search.js` for browser-side FTS via `sql.js` or `wa-sqlite`.
 - The previously-noted ADR 0004 (API-key path for unattended runs) — still on the back burner; we're local-only.
+
+## 2026-05-20 — Runtime swap part 1: channels + processed index on DB
+
+What was done:
+- Rewrote `tools/lib/store.mjs` to talk to the DB instead of `channels.json` / `processed.json`. Public function shape preserved:
+  - `loadChannels()`, `addChannel(entry)`, `removeChannel(channelId)` now run against the `channels` table.
+  - New `updateChannel(channelId, patch)` for partial updates (admin server PATCH no longer does load + mutate + save).
+  - `loadProcessed()`, `markVideoProcessed(videoId, patch)` run against the `videos` table. The patch now needs to carry `channelId` when creating a new row (the videos FK is NOT NULL).
+- One-time legacy migration: on first call into store.mjs, if `data/channels.json` (or `data/processed.json`) is present and the table isn't empty, the JSON is imported into the DB and the file is renamed to `<name>.json.imported.<ISO timestamp>` so it's preserved but never read again. Lazy: triggers when the relevant code path first runs, not at module load.
+- Threaded `channelId` (and `title` / `url` / `publishedAt` where available) through every `markVideoProcessed` call site in `pipeline.mjs`. Standalone CLIs (`summarize-video.mjs`, `fetch-transcript.mjs`) deliberately keep their old signatures — they'll silently no-op the DB update when called outside a pipeline context that knows the channel. Those CLIs are debug tools; the canonical entry is `npm run pipeline`.
+- `src/admin/server.mjs` PATCH route now calls `updateChannel(id, { active })` directly.
+- `tools/lib/db/rebuild.mjs` no longer touches the channels table. Channels are **primary state**, not derived from markdown (a channel can exist with no summaries). The rebuild now only resets the derived tables: videos, summaries, summaries_fts, digests, digest_videos. Updated header doc + warnings reflect this. Synthetic-channel insert remains as a safety net for summaries whose channel has been removed.
+- Updated `CLAUDE.md`: Stack "Storage" line now points at SQLite (per ADR 0003); "Channels are configuration" still holds, just with the DB as the writer instead of channels.json.
+
+Smoke (after wiping `data/squash.db` for a clean import test):
+- First `loadChannels()` imported 7 channels from the legacy file and renamed it to `channels.json.imported.2026-05-20T18-41-08-620Z`.
+- CRUD via direct function calls and via the admin server HTTP API both work (PATCH active toggle confirmed end-to-end).
+- `npm run db -- rebuild` leaves channels intact and re-derives videos + summaries + digests from markdown. Counts unchanged: 7/2/2/(1/0)/1/2.
+- `loadProcessed()` triggered the processed.json import; the file was archived after a no-op import (the videos table was already populated from the summary rebuild — `INSERT OR IGNORE` correctly skipped duplicates).
+
+Design notes worth carrying forward:
+- The `_db` connection in store.mjs is opened lazily and reused. Each call returns prepared statements freshly because we're not bottlenecked on prepare cost — keeps the code simple.
+- The legacy `summaryOk` / `transcriptOk` / `summaryError` / `transcriptError` flags were write-only in the JSON era (nothing read them back from disk; consumers only read them off the in-memory pipeline `report`). They're dropped from the DB shape — pipeline reports still expose them, so the admin UI's "! transcript:" / "! summary:" error lines keep working.
+
+Open / next (Stage 1 runtime swap, continued):
+- `tools/lib/digest.mjs` `loadRecentSummaries` still walks `data/summaries/*.md`. Swap to a DB query (`SELECT … FROM summaries JOIN videos … WHERE published_at >= ?`). Then `editorial.mjs` benefits automatically.
+- `assembleDigest` and `approveDigest` write the digest markdown file but don't insert/update the `digests` row. Add the DB write so the table tracks reality without a rebuild.
+- `listDigests` is the one place where filesystem listing remains the source of truth (because the DB's `digests` table is keyed by date and can't represent draft + approved coexisting). Leave it alone or add a `draft_path` column to the digests row — TBD.
+- After the digest swap, the JSON callsites are gone and the legacy `.imported.*` files can be deleted.
+- Then Stage 2: `tools/build-search-index.mjs` + `public/data/search.db` + `public/js/search.js`.

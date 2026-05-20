@@ -36,7 +36,7 @@ import {
   addChannel,
   loadChannels,
   removeChannel,
-  saveChannels,
+  updateChannel,
 } from "../../tools/lib/store.mjs";
 import {
   fetchChannelFeed,
@@ -109,12 +109,10 @@ async function handleApi(req, res, url) {
   }
   if (req.method === "PATCH" && matchChannel) {
     const body = await readJsonBody(req);
-    const state = await loadChannels();
-    const channel = state.channels.find((c) => c.channelId === matchChannel[1]);
-    if (!channel) return send(404, { error: "channel not found" });
-    if (typeof body?.active === "boolean") channel.active = body.active;
-    channel.updatedAt = new Date().toISOString();
-    await saveChannels(state);
+    const patch = {};
+    if (typeof body?.active === "boolean") patch.active = body.active;
+    const state = await updateChannel(matchChannel[1], patch);
+    if (!state) return send(404, { error: "channel not found" });
     return send(200, state);
   }
   if (req.method === "DELETE" && matchChannel) {

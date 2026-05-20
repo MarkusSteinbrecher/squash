@@ -59,11 +59,25 @@ export async function runPipeline({ hours = 24, channelId, languages = ["en"], m
         emit({ kind: "video:start", channel, video: entry });
 
         try {
-          videoStatus.transcript = await ensureTranscript(entry.videoId, languages);
+          videoStatus.transcript = await ensureTranscript({
+            videoId: entry.videoId,
+            channelId: channel.channelId,
+            title: entry.title,
+            url: entry.url,
+            publishedAt: entry.publishedAt,
+            languages,
+          });
           emit({ kind: "video:transcript", channel, video: entry, transcript: videoStatus.transcript });
         } catch (error) {
           videoStatus.transcriptError = error.message;
-          await markVideoProcessed(entry.videoId, { transcriptError: error.message, transcriptOk: false });
+          await markVideoProcessed(entry.videoId, {
+            channelId: channel.channelId,
+            title: entry.title,
+            url: entry.url,
+            publishedAt: entry.publishedAt,
+            transcriptError: error.message,
+            transcriptOk: false,
+          });
           emit({ kind: "video:error", channel, video: entry, stage: "transcript", message: error.message });
           channelReport.videos.push(videoStatus);
           report.videos.push({ ...videoStatus, channelId: channel.channelId });
@@ -83,7 +97,11 @@ export async function runPipeline({ hours = 24, channelId, languages = ["en"], m
             emit({ kind: "video:summary", channel, video: entry, summary: videoStatus.summary });
           } catch (error) {
             videoStatus.summaryError = error.message;
-            await markVideoProcessed(entry.videoId, { summaryError: error.message, summaryOk: false });
+            await markVideoProcessed(entry.videoId, {
+              channelId: channel.channelId,
+              summaryError: error.message,
+              summaryOk: false,
+            });
             emit({ kind: "video:error", channel, video: entry, stage: "summary", message: error.message });
           }
         }
@@ -104,9 +122,11 @@ export async function runPipeline({ hours = 24, channelId, languages = ["en"], m
   return report;
 }
 
-async function ensureTranscript(videoId, languages) {
+async function ensureTranscript({ videoId, channelId, title, url, publishedAt, languages }) {
   const outPath = resolve(paths.transcripts, `${videoId}.json`);
   if (await fileExists(outPath)) {
+    // Already cached on disk — still record the row so a fresh DB picks it up.
+    await markVideoProcessed(videoId, { channelId, title, url, publishedAt, transcriptOk: true });
     return { videoId, path: outPath, cached: true };
   }
   const fetched = await fetchYouTubeTranscript(videoId, languages);
@@ -128,7 +148,10 @@ async function ensureTranscript(videoId, languages) {
   };
   await mkdir(paths.transcripts, { recursive: true });
   await writeFile(outPath, `${JSON.stringify(payload, null, 2)}\n`);
-  await markVideoProcessed(videoId, { transcriptFetchedAt: now, transcriptOk: true });
+  await markVideoProcessed(videoId, {
+    channelId, title, url, publishedAt,
+    transcriptFetchedAt: now, transcriptOk: true,
+  });
   return { videoId, path: outPath, cached: false, blocks: blocks.length, language: fetched.language };
 }
 
@@ -173,7 +196,10 @@ async function ensureSummary({ videoId, title, channel, channelId, publishedAt, 
 
   await mkdir(paths.summaries, { recursive: true });
   await writeFile(outPath, markdown);
-  await markVideoProcessed(videoId, { summarizedAt: now, publishedAt, summaryOk: true });
+  await markVideoProcessed(videoId, {
+    channelId, title, url: `https://www.youtube.com/watch?v=${videoId}`,
+    summarizedAt: now, publishedAt, summaryOk: true,
+  });
   return { videoId, path: outPath, cached: false, bodyLength: body.length };
 }
 

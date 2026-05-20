@@ -1,16 +1,18 @@
-// Reconstruct data/squash.db from the markdown sources + small JSON state
-// files. This is the contract that lets the DB stay non-load-bearing: if
-// squash.db is deleted or corrupted, `npm run db -- rebuild` produces an
-// equivalent one from data/channels.json, data/processed.json,
-// data/summaries/*.md, and data/digests/*.md.
+// Reconstruct the derived tables (videos, summaries, digests, digest_videos,
+// summaries_fts) from data/summaries/*.md + data/digests/*.md. This is the
+// contract that keeps the DB non-load-bearing for human-readable content: if
+// those derived rows go bad, `npm run db -- rebuild` puts them back.
 //
-// Idempotent: drops all rows (not the schema) and re-inserts. Runs migrate()
-// first so a fresh repo "just works."
+// Channels are PRIMARY state — they aren't derivable from markdown (a
+// channel can exist with no summaries yet). The channels table is left
+// untouched by rebuild; it's owned by store.mjs's CRUD path. Lost channels
+// must be re-added through the admin UI or restored from a seed file.
+//
+// Idempotent. Runs migrate() first so a fresh repo "just works."
 
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { paths } from "../paths.mjs";
-import { loadChannels, loadProcessed } from "../store.mjs";
 import { parseSummaryFile } from "../digest.mjs";
 import { openDb } from "./connection.mjs";
 import { migrate } from "./migrate.mjs";
@@ -21,20 +23,23 @@ export async function rebuild({ dbFile = paths.db } = {}) {
   const db = await openDb(dbFile);
   await migrate({ db });
 
-  // Clear in dependency order. We DELETE rather than DROP so the schema
-  // (and any future indexes) stay intact across rebuilds.
+  // Clear derived tables in dependency order. Channels stay — they're
+  // primary state, not derived from markdown.
   db.exec(`
     DELETE FROM digest_videos;
     DELETE FROM digests;
     DELETE FROM summaries_fts;
     DELETE FROM summaries;
     DELETE FROM videos;
-    DELETE FROM channels;
   `);
 
-  const insertChannel = db.prepare(
-    `INSERT INTO channels (channel_id, handle, title, url, active, added_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  // Synthetic-channel insert: if a summary references a channel that's not
+  // in the channels table (e.g. removed since the summary was written),
+  // we insert a placeholder so the FK holds. Channels added this way are
+  // marked inactive and the user can clean them up via the admin UI.
+  const insertSyntheticChannel = db.prepare(
+    `INSERT OR IGNORE INTO channels (channel_id, handle, title, url, active, added_at, updated_at)
+     VALUES (?, NULL, ?, NULL, 0, ?, ?)`,
   );
   const channelExists = db.prepare(`SELECT 1 AS hit FROM channels WHERE channel_id = ?`);
   const insertVideo = db.prepare(
@@ -59,9 +64,6 @@ export async function rebuild({ dbFile = paths.db } = {}) {
   const deleteDigest = db.prepare(`DELETE FROM digests WHERE date = ?`);
   const deleteDigestVideos = db.prepare(`DELETE FROM digest_videos WHERE date = ?`);
 
-  const channelsState = await loadChannels();
-  const processed = await loadProcessed();
-
   const warnings = [];
 
   // All async I/O happens up front; the DB writes run in one synchronous
@@ -70,36 +72,19 @@ export async function rebuild({ dbFile = paths.db } = {}) {
   const digestRecords = await readDigestRecords(warnings);
 
   const work = db.transaction(() => {
-    // 1. Channels
-    for (const c of channelsState.channels ?? []) {
-      insertChannel.run(
-        c.channelId,
-        c.handle ?? null,
-        c.title ?? null,
-        c.url ?? null,
-        c.active !== false ? 1 : 0,
-        c.addedAt ?? new Date().toISOString(),
-        c.updatedAt ?? new Date().toISOString(),
-      );
-    }
-
-    // 2. Summaries (and their backing videos)
+    // Summaries (and their backing videos). Channels are NOT touched here —
+    // they're primary state owned by store.mjs.
     for (const rec of summaryRecords) {
       const { fm, body, path } = rec;
 
-      // If the channel isn't in channels.json (e.g. a stale summary from a
-      // channel since removed), insert a synthetic inactive row so the FK
-      // holds. The rebuild's job is to round-trip the markdown faithfully.
+      // If the channel isn't currently known (e.g. it was removed since the
+      // summary was written, or this is a fresh DB with summaries but no
+      // channels.json), insert a synthetic inactive row so the FK holds.
       if (!channelExists.get(fm.channelId)) {
         const now = new Date().toISOString();
-        insertChannel.run(fm.channelId, null, fm.channel ?? null, null, 0, now, now);
-        warnings.push(`channel ${fm.channelId} (from ${rec.fname}) not in channels.json; inserted as inactive`);
+        insertSyntheticChannel.run(fm.channelId, fm.channel ?? null, now, now);
+        warnings.push(`channel ${fm.channelId} (from ${rec.fname}) not in channels table; inserted synthetic (inactive)`);
       }
-
-      const proc = processed.videos?.[fm.videoId] ?? {};
-      const transcriptPath = proc.transcriptOk
-        ? resolve(paths.transcripts, `${fm.videoId}.json`)
-        : null;
 
       insertVideo.run(
         fm.videoId,
@@ -107,8 +92,8 @@ export async function rebuild({ dbFile = paths.db } = {}) {
         fm.title ?? null,
         fm.url ?? `https://www.youtube.com/watch?v=${fm.videoId}`,
         fm.publishedAt ?? null,
-        proc.transcriptFetchedAt ?? null,
-        transcriptPath,
+        null,                          // fetched_at — re-populated by live pipeline writes
+        rec.transcriptPath,            // populated upstream by readSummaryRecords if file exists
       );
 
       insertSummary.run(
@@ -193,7 +178,15 @@ async function readSummaryRecords(warnings) {
       warnings.push(`summaries/${fname}: missing videoId or channelId`);
       continue;
     }
-    records.push({ fname, path, fm, body: body.trim() });
+    const transcriptPath = resolve(paths.transcripts, `${fm.videoId}.json`);
+    const hasTranscript = await fileExists(transcriptPath);
+    records.push({
+      fname,
+      path,
+      fm,
+      body: body.trim(),
+      transcriptPath: hasTranscript ? transcriptPath : null,
+    });
   }
   return records;
 }
@@ -236,4 +229,8 @@ async function readDirSafe(dir) {
     if (error.code === "ENOENT") return [];
     throw error;
   }
+}
+
+async function fileExists(path) {
+  try { await stat(path); return true; } catch { return false; }
 }
