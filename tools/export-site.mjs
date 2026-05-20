@@ -52,6 +52,38 @@ nav.digest-index ul { list-style: none; padding: 0; margin: 0; }
 nav.digest-index li { display: flex; gap: 1rem; align-items: baseline; padding: 0.4rem 0; border-bottom: 1px dotted var(--line); }
 nav.digest-index .date { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 7rem; }
 nav.digest-index .summary { flex: 1; }
+
+.search {
+  margin: 1rem 0 1.5rem;
+}
+.search input {
+  width: 100%;
+  padding: 0.55rem 0.7rem;
+  font: inherit;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: white;
+  color: inherit;
+}
+.search input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+  border-color: var(--accent);
+}
+.search input:disabled {
+  background: var(--bg);
+  cursor: progress;
+}
+.search-summary { color: var(--muted); margin: 0.5rem 0; font-size: 0.9rem; }
+.search-empty,
+.search-error { color: var(--muted); margin: 0.5rem 0; }
+.search-error { color: var(--accent); }
+.search-list { list-style: none; padding: 0; margin: 0.5rem 0 0; }
+.search-list li { padding: 0.6rem 0; border-bottom: 1px dotted var(--line); display: flex; gap: 1rem; align-items: baseline; }
+.search-list .result-date { font-variant-numeric: tabular-nums; color: var(--muted); text-decoration: none; min-width: 7rem; }
+.search-list .result-date:hover { color: var(--accent); }
+.search-list .result-snippet { flex: 1; font-size: 0.95rem; }
+.search-list mark { background: #ffe680; padding: 0 0.1em; border-radius: 2px; }
 footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.85rem; }
 `.trim();
 
@@ -62,7 +94,8 @@ const HEADER = `
 </header>
 `.trim();
 
-function page({ title, body }) {
+function page({ title, body, withSearch = false }) {
+  const searchScript = withSearch ? `<script src="/js/search.js" defer></script>` : "";
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -70,6 +103,7 @@ function page({ title, body }) {
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>${escapeHtml(title)}</title>
 <link rel="stylesheet" href="/style.css" />
+${searchScript}
 </head>
 <body>
 ${HEADER}
@@ -133,8 +167,20 @@ async function main() {
 
   const indexBody = `
 <main>
+<form class="search" role="search" onsubmit="return false;">
+  <input
+    id="search-input"
+    type="search"
+    autocomplete="off"
+    spellcheck="false"
+    placeholder="Search loads on first keystroke…"
+    aria-label="Search approved digests"
+    disabled
+  />
+</form>
+<div id="search-results" hidden></div>
+<nav class="digest-index" id="digest-list">
 <p>${digests.length} approved digest${digests.length === 1 ? "" : "s"}.</p>
-<nav class="digest-index">
 <ul>
 ${indexItems.map((item) => `
 <li>
@@ -148,7 +194,7 @@ ${indexItems.map((item) => `
 </main>
 `.trim();
 
-  await writeFile(resolve(paths.publicSite, "index.html"), page({ title: SITE_TITLE, body: indexBody }));
+  await writeFile(resolve(paths.publicSite, "index.html"), page({ title: SITE_TITLE, body: indexBody, withSearch: true }));
   console.log(`Wrote ${digests.length} digest page(s) + index to ${paths.publicSite}`);
 
   // Regenerate the public-side search artifacts (ADR 0003 Stage 2) so they

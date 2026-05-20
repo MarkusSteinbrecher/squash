@@ -16,12 +16,17 @@
     "db": "node tools/squash-db.mjs",
     "dev": "node src/admin/server.mjs",
     "export": "node tools/export-site.mjs",
-    "build-search": "node tools/build-search-index.mjs"
+    "build-search": "node tools/build-search-index.mjs",
+    "vendor-sql": "node tools/vendor-sql.mjs",
+    "preview": "node tools/preview-site.mjs"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
     "better-sqlite3": "^12.10.0"
+  },
+  "devDependencies": {
+    "sql.js": "^1.14.1"
   }
 }

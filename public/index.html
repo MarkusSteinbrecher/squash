@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>squash</title>
 <link rel="stylesheet" href="/style.css" />
+<script src="/js/search.js" defer></script>
 </head>
 <body>
 <header>
@@ -12,8 +13,20 @@
   <p class="tagline">daily AI-news squashes from YouTube</p>
 </header>
 <main>
+<form class="search" role="search" onsubmit="return false;">
+  <input
+    id="search-input"
+    type="search"
+    autocomplete="off"
+    spellcheck="false"
+    placeholder="Search loads on first keystroke…"
+    aria-label="Search approved digests"
+    disabled
+  />
+</form>
+<div id="search-results" hidden></div>
+<nav class="digest-index" id="digest-list">
 <p>1 approved digest.</p>
-<nav class="digest-index">
 <ul>
 
 <li>

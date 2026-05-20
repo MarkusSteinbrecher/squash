@@ -222,3 +222,31 @@ Open / next:
 - Stage 2 part 2 — the browser side. `public/js/search.js` that lazy-loads `sql.js` and queries `search.db` for FTS + bm25 ranking. Wire a search input into `public/index.html` + a result list. Decide: bundle `sql.js` (commits ~700 KB wasm) or fetch from a CDN. Bundling matches the "no external runtime fetches" stance; the cost is one-time on first search.
 - Decide whether the per-digest snippet in `index.json` is sufficient as a "no-JS fallback" or whether we need a server-rendered archive page that's already filterable by channel.
 - Future enhancement: also index per-video summaries (currently only digest bodies). Would 5x-10x the search.db size but gives much more granular results.
+
+## 2026-05-20 — Stage 2 part 2: browser-side FTS UI
+
+What was done:
+- Vendored `sql.js@1.14.1` (added as a dev-dep). New `tools/vendor-sql.mjs` + `npm run vendor-sql` copies `sql-wasm.js` (46 KB) and `sql-wasm.wasm` (660 KB) into `public/vendor/`. Re-run on every sql.js version bump.
+- New `public/js/search.js` (~165 LOC, vanilla browser ES, no build step):
+  - Lazy-loads `/vendor/sql-wasm.js` on the first keystroke. Initializes sql.js with `locateFile: /vendor/${file}` so the wasm fetch stays on-origin.
+  - `fetch('/data/search.db')` → `new SQL.Database(Uint8Array)` (one-time, reused).
+  - Runs `SELECT date, snippet(..., '<mark>', '</mark>', '…', 18), bm25(...) FROM digests_fts WHERE digests_fts MATCH $q ORDER BY rank LIMIT 50`.
+  - 140 ms debounce on the input. Quotes input wholesale when it contains FTS-meaningful characters; otherwise passes through so users can still write `AI OR safety` style boolean queries.
+  - Hides the static `#digest-list` while a query is active; shows results in `#search-results`. Empty query restores the list (progressive enhancement — no-JS readers see the digest list, JS readers get search overlay).
+- `tools/export-site.mjs` updates:
+  - `page()` gained a `withSearch` flag that injects `<script src="/js/search.js" defer>`. Only the index uses it; per-digest pages stay JS-free.
+  - Rendered index now contains a `<form class="search">` with a disabled `#search-input` (search.js enables it on `DOMContentLoaded`) + `<div id="search-results" hidden>` + the existing digest list wrapped as `#digest-list`.
+  - Stylesheet extended with rules for the input, the result list, the snippet `<mark>` tags, and empty/error states.
+- New `tools/preview-site.mjs` + `npm run preview` — minimal `node:http` static server bound to `127.0.0.1:5858`, sets `application/wasm` for `.wasm`, and rejects path-traversal. Existed for one reason: `file://` URLs can't fetch the wasm (cross-origin), so you need a real HTTP server to test the search UI locally.
+
+Smoke (server-side; the actual UI needs a browser):
+- `npm run export` produces the full bundle: `index.html`, `digests/2026-05-20.html`, `style.css`, `js/search.js`, `vendor/sql-wasm.{js,wasm}`, `data/{search.db,index.json}`.
+- `npm run preview` serves everything correctly with right content-types (`application/wasm` for the wasm, `application/javascript` for search.js, `application/octet-stream` for search.db — sql.js reads via arrayBuffer so MIME doesn't matter there).
+- `node --check public/js/search.js` parses clean.
+- Total `public/` bundle ≈ 800 KB, dominated by the wasm (660 KB).
+
+Open / next:
+- Browser smoke: open `http://127.0.0.1:5858/`, confirm: (1) search input enables after page load, (2) typing 'Codex' yields the 2026-05-20 digest with `<mark>Codex</mark>` highlighting, (3) boolean queries like `Anthropic OR Cloudflare` work, (4) empty input restores the digest list.
+- Approve a second digest (tomorrow's content) and re-export — `search.db` row count goes 1 → 2; multi-row ranking with bm25 becomes meaningful.
+- Indexer enhancements when we want more granular search: also index `summaries.body` rows alongside digest bodies (separate FTS table or a `kind` column). Cost is ~5x the current size per ADR 0003 estimate.
+- Reconsider the bundled wasm vs. CDN tradeoff if total `public/` ever needs to drop below 1 MB (e.g., if we add images/screenshots).
